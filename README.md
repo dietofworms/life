@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/life-icon-1024.png" alt="Life app icon" width="160"></p>
+<p align="center"><img src="assets/life-on-desktop.jpg" alt="The Life app icon, a kraft-paper squircle, on a Mac desktop" width="320"></p>
 
 # Life
 
