@@ -224,8 +224,8 @@ def register_mail_tools(mcp: FastMCP, confirmations: SendConfirmations | None) -
             cc: list[str] | None = None, bcc: list[str] | None = None, sender: str | None = None,
         ) -> dict:
             """Prepare an email for sending. It is NOT sent: this returns a review link, and the
-            email is sent only if the user opens it and presses Send. Always show the user the
-            review_url. Link expires after 30 minutes.
+            email is sent only if the user opens it, enters their passphrase and presses Send.
+            Always show the user the review_url. Link expires after 30 minutes.
 
             Args:
                 to: Recipient addresses.
@@ -298,7 +298,7 @@ def build_http(port: int, public_url: str | None) -> FastMCP:
     if _on("NOTES"):
         register_notes_tools(mcp)
     if _on("MAIL"):
-        confirmations = SendConfirmations(origin)
+        confirmations = SendConfirmations(origin, provider.verify_owner)
         mcp.custom_route("/send/{token}", methods=["GET"])(confirmations.review)
         mcp.custom_route("/send/{token}", methods=["POST"])(confirmations.decide)
         register_mail_tools(mcp, confirmations)

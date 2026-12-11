@@ -18,9 +18,9 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 | `create_note`, `append_to_note` | Creates a note or appends to one. **There is no delete.** |
 | `list_mailboxes`, `search_mail`, `read_email` | Searches Mail by subject or sender (unified inbox by default) and reads one message. Bodies come back as `untrusted_content` |
 | `create_email_draft` | Saves an email to Drafts |
-| `prepare_email_send` | **Doesn't send.** Parks the email and returns a one-time review link (30 min); it's sent only when you press **Send** on that page |
+| `prepare_email_send` | **Doesn't send.** Parks the email and returns a one-time review link (30 min); it's sent only when you enter your passphrase and press **Send** on that page |
 
-**How sending is protected:** the review page shows exactly what will be sent. Only a POST from that page itself, checked by its `Origin` header, sends the email. Claude's web tools only make GET requests, so a prompt injected through an email can't complete a send. Links are single use and kept in memory only. Set `LIFE_DISABLE_MAIL=1` or `LIFE_DISABLE_NOTES=1` in the LaunchAgent to leave those tools out entirely.
+**How sending is protected:** the review page shows exactly what will be sent, and **Send needs your owner passphrase**. The review link is handed to Claude, so the link alone must never be enough: anything that can make web requests could otherwise press Send, for example after a prompt injected through an email. Wrong passphrases count toward the same lockout as sign-in (5 per 15 minutes). The POST must also come from the page itself, checked by its `Origin` header. Links are single use and kept in memory only. Set `LIFE_DISABLE_MAIL=1` or `LIFE_DISABLE_NOTES=1` in the LaunchAgent to leave those tools out entirely.
 
 ## How it fits together
 
@@ -70,6 +70,7 @@ Rebuilding the app changes its code signature, so macOS may ask for permission a
 | Sign out every client | `uv run life-passphrase --revoke-all`, then restart |
 | Test OAuth end to end | `uv run python tests/test_oauth_flow.py` |
 | Test send confirmation | `uv run python tests/test_send_confirm.py` |
+| Test registration limits | `uv run python tests/test_limits.py` |
 | Test Notes/Mail as Life | `launchctl submit -l local.life.selftest -o /tmp/life-selftest.log -- ~/Applications/Life.app/Contents/MacOS/Life selftest` (creates one test note and one test draft) |
 | Test tools via stdio (in Terminal) | `open smoke_test.command` |
 

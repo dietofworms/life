@@ -1,4 +1,4 @@
-"""Owner-confirmed sending: nothing goes out without a same-origin POST from the review page."""
+"""Owner-confirmed sending: nothing goes out without the owner passphrase in a same-origin POST from the review page."""
 import os, secrets, sys, tempfile
 
 os.environ["LIFE_STATE_DIR"] = tempfile.mkdtemp(prefix="life-send-test-")
@@ -9,7 +9,8 @@ from life import auth, mail, server
 ORIGIN = "https://life.example.ts.net"
 sent = []
 mail.send_now = lambda *a, **k: sent.append(a)  # stub: never touch Mail.app in tests
-auth.set_passphrase(secrets.token_urlsafe(16))
+PASS = secrets.token_urlsafe(16)
+auth.set_passphrase(PASS)
 app = server.build_http(8799, ORIGIN).streamable_http_app()
 confirm = next(r for r in app.routes if getattr(r, "path", "") == "/send/{token}").endpoint.__self__
 
@@ -36,9 +37,14 @@ r = c.post(f"/send/{token}", data={"action": "send"})
 check("POST without Origin refused", r.status_code == 403 and not sent)
 r = c.post(f"/send/{token}", data={"action": "send"}, headers={"Origin": "https://evil.example"})
 check("POST from foreign Origin refused", r.status_code == 403 and not sent)
+check("review page asks for the passphrase", 'name="passphrase"' in c.get(f"/send/{token}").text)
 r = c.post(f"/send/{token}", data={"action": "send"}, headers={"Origin": ORIGIN})
-check("same-origin Send sends exactly once", r.status_code == 200 and len(sent) == 1 and sent[0][0] == ["a@example.com"])
-r = c.post(f"/send/{token}", data={"action": "send"}, headers={"Origin": ORIGIN})
+check("Send without passphrase refused (link alone is not enough)", r.status_code == 401 and not sent)
+r = c.post(f"/send/{token}", data={"action": "send", "passphrase": "wrong guess"}, headers={"Origin": ORIGIN})
+check("Send with wrong passphrase refused", r.status_code == 401 and not sent and "Wrong passphrase" in r.text)
+r = c.post(f"/send/{token}", data={"action": "send", "passphrase": PASS}, headers={"Origin": ORIGIN})
+check("Send with passphrase sends exactly once", r.status_code == 200 and len(sent) == 1 and sent[0][0] == ["a@example.com"])
+r = c.post(f"/send/{token}", data={"action": "send", "passphrase": PASS}, headers={"Origin": ORIGIN})
 check("token is single use", r.status_code == 404 and len(sent) == 1)
 
 t2 = confirm.park(["b@example.com"], "s", "b")["review_url"].rsplit("/", 1)[1]
@@ -46,6 +52,12 @@ r = c.post(f"/send/{t2}", data={"action": "cancel"}, headers={"Origin": ORIGIN})
 check("cancel sends nothing", r.status_code == 200 and len(sent) == 1)
 check("cancelled token gone", c.get(f"/send/{t2}").status_code == 404)
 check("unknown token 404", c.get(f"/send/{secrets.token_urlsafe(32)}").status_code == 404)
+
+t3 = confirm.park(["d@example.com"], "s", "b")["review_url"].rsplit("/", 1)[1]
+for _ in range(3):  # 2 wrong so far + 3 = 5 failures: the shared lockout kicks in
+    c.post(f"/send/{t3}", data={"action": "send", "passphrase": "nope"}, headers={"Origin": ORIGIN})
+r = c.post(f"/send/{t3}", data={"action": "send", "passphrase": PASS}, headers={"Origin": ORIGIN})
+check("lockout after 5 wrong passphrases blocks even the right one", r.status_code == 429 and len(sent) == 1)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

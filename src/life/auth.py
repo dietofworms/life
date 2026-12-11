@@ -6,7 +6,9 @@ The MCP SDK provides the protocol endpoints (metadata, dynamic client registrati
 * persistent storage (clients + SHA-256 hashes of tokens; never raw tokens) in a 0600 file
 * a redirect-URI allowlist checked at registration and at /authorize
 * a sign-in page where the owner types a passphrase (scrypt-hashed on disk) to approve a client
-* brute-force protection: global lockout after repeated failures
+* brute-force protection: global lockout after repeated failures, shared with the email
+  send page (which also asks for the passphrase)
+* caps on stored clients and parked sign-in requests, so anonymous callers can't fill them
 """
 
 from __future__ import annotations
@@ -50,6 +52,9 @@ CODE_TTL = 5 * 60
 PENDING_TTL = 10 * 60
 MAX_FAILURES = 5
 LOCKOUT_SECONDS = 15 * 60
+MAX_CLIENTS = 50  # dynamic registration is open to anyone, so cap what it can store
+CLIENT_IDLE_EVICT = 60 * 60  # at the cap, forget clients over an hour old that hold no tokens
+MAX_PENDING = 100  # parked sign-in requests held in memory
 
 # Redirect hosts allowed by default: Claude (web/desktop/mobile) and local clients (Claude Code, MCP Inspector).
 DEFAULT_REDIRECT_HOSTS = "claude.ai,claude.com,localhost,127.0.0.1"
@@ -160,6 +165,14 @@ class OwnerOAuthProvider:
         d = self._clients.get(client_id)
         return OAuthClientInformationFull.model_validate(d) if d else None
 
+    def _evict_idle_clients(self) -> None:
+        self._prune()
+        in_use = {v["client_id"] for table in (self._access, self._refresh) for v in table.values()}
+        cutoff = time.time() - CLIENT_IDLE_EVICT
+        for cid in [cid for cid, d in self._clients.items()
+                    if cid not in in_use and (d.get("client_id_issued_at") or 0) < cutoff]:
+            del self._clients[cid]
+
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         bad = [str(u) for u in (client_info.redirect_uris or []) if not self._redirect_ok(str(u))]
         if bad or not client_info.redirect_uris:
@@ -167,6 +180,11 @@ class OwnerOAuthProvider:
                 "invalid_redirect_uri",
                 f"redirect_uri not allowed: {bad}. Allowed hosts: {sorted(self.redirect_hosts)}",
             )
+        if len(self._clients) >= MAX_CLIENTS:
+            self._evict_idle_clients()
+        if len(self._clients) >= MAX_CLIENTS:
+            log.warning("client registration refused: %d clients stored", len(self._clients))
+            raise RegistrationError("invalid_client_metadata", "Too many registered clients. Try again later.")
         self._clients[client_info.client_id] = client_info.model_dump(mode="json", exclude_none=True)
         self._save()
         log.info("registered OAuth client %s (%s)", client_info.client_id, client_info.client_name)
@@ -179,6 +197,8 @@ class OwnerOAuthProvider:
         if params.resource and params.resource.rstrip("/") != self.resource_url.rstrip("/"):
             raise AuthorizeError("invalid_request", f"unknown resource {params.resource}")
         self._prune()
+        if len(self._pending) >= MAX_PENDING:
+            raise AuthorizeError("temporarily_unavailable", "Too many sign-ins in progress. Try again later.")
         req_id = secrets.token_urlsafe(32)
         self._pending[req_id] = _Pending(client.client_id, client.client_name or client.client_id, params)
         return f"{self.issuer_url}/login?req={req_id}"
@@ -195,8 +215,8 @@ input,button{{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin
 button{{background:#C4603F;color:#FAF9F5;border:0;border-radius:8px;cursor:pointer}}
 body{{background:#FAF9F5}}h1{{font-weight:600;font-size:1.5rem}}.err{{color:#b00020}}code{{background:#eee;padding:0 .2rem}}</style>
 </head><body><img src="/icon.png" alt="" width="80" height="80" style="display:block;margin:0 0 .5rem -8px">
-<h1>Allow access to Calendar &amp; Reminders?</h1>
-<p><b>{html.escape(p.client_name)}</b> wants to read and add events and reminders on this Mac.
+<h1>Allow access to Life?</h1>
+<p><b>{html.escape(p.client_name)}</b> wants to use your Calendar, Reminders, Notes and Mail on this Mac.
 After you approve, you'll be sent back to <code>{html.escape(redirect_host or "")}</code>.</p>
 {f'<p class="err">{html.escape(error)}</p>' if error else ''}
 <form method="post" action="{self.issuer_url}/login">
@@ -219,6 +239,17 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
         self._failures = [t for t in self._failures if t > now - LOCKOUT_SECONDS]
         return len(self._failures) >= MAX_FAILURES
 
+    async def verify_owner(self, passphrase: str, context: str) -> str:
+        """Check the owner passphrase under the shared lockout. Returns "ok", "wrong" or "locked"."""
+        async with self._lock:  # serialise attempts so the lockout can't be raced
+            if self._locked():
+                return "locked"
+            if await asyncio.to_thread(_check_passphrase, passphrase):
+                return "ok"
+            self._failures.append(time.time())
+            log.warning("wrong passphrase (%s)", context)
+            return "wrong"
+
     async def login_get(self, request: Request) -> Response:
         self._prune()
         req_id = request.query_params.get("req", "")
@@ -231,19 +262,17 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
         form = await request.form()
         req_id = str(form.get("req", ""))
         passphrase = str(form.get("passphrase", ""))
-        async with self._lock:  # serialise attempts so the lockout can't be raced
-            self._prune()
-            p = self._pending.get(req_id)
-            if not p:
-                return HTMLResponse("This sign-in link has expired. Start the connection again.", status_code=400)
-            if self._locked():
-                return self._page(p, req_id, "Too many failed attempts. Try again in 15 minutes.", 429)
-            ok = await asyncio.to_thread(_check_passphrase, passphrase)
-            if not ok:
-                self._failures.append(time.time())
-                log.warning("failed sign-in for client %s from %s", p.client_id, request.headers.get("cf-connecting-ip") or request.client)
-                return self._page(p, req_id, "Wrong passphrase.", 401)
-            del self._pending[req_id]
+        self._prune()
+        p = self._pending.get(req_id)
+        if not p:
+            return HTMLResponse("This sign-in link has expired. Start the connection again.", status_code=400)
+        result = await self.verify_owner(passphrase, f"sign-in for client {p.client_id}")
+        if result == "locked":
+            return self._page(p, req_id, "Too many failed attempts. Try again in 15 minutes.", 429)
+        if result == "wrong":
+            return self._page(p, req_id, "Wrong passphrase.", 401)
+        if self._pending.pop(req_id, None) is None:  # single use, even under concurrent submits
+            return HTMLResponse("This sign-in link has expired. Start the connection again.", status_code=400)
 
         code = secrets.token_urlsafe(32)
         self._codes[code] = AuthorizationCode(
