@@ -1,0 +1,22 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+
+# Local configuration and anything secret
+config.env
+.env
+.env.*
+!config.example.env
+passphrase.json
+oauth-store.json
+*.token
+*.key
+*.pem
+
+# Build output and logs
+Life.iconset/
+*.app/
+*.log
+smoke.out
+.DS_Store

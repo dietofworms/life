@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>local.life</string>
+  <key>CFBundleName</key><string>Life</string>
+  <key>CFBundleDisplayName</key><string>Life</string>
+  <key>CFBundleExecutable</key><string>Life</string>
+  <key>CFBundleIconFile</key><string>Life</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSCalendarsUsageDescription</key><string>Life lets your MCP clients read and add Calendar events.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>Life lets your MCP clients read and add Calendar events.</string>
+  <key>NSRemindersUsageDescription</key><string>Life lets your MCP clients read and add Reminders.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>Life lets your MCP clients read and add Reminders.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Life reads and adds Notes, and reads, drafts and (after you confirm) sends Mail, for your MCP clients.</string>
+</dict></plist>
