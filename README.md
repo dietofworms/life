@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/life-icon-1024.png" alt="Life app icon" width="160"></p>
+
 # Life
 
 A small MCP server for Apple Calendar, Reminders, Notes and Mail: EventKit through PyObjC for Calendar and Reminders, and JavaScript for Automation for Notes and Mail.
