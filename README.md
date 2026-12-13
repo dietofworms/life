@@ -30,6 +30,8 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 
 A refusal tells Claude to use `prepare_email_send` instead, so a new recipient always gets the passphrase review page. Addresses you approve there count as known straight away. Every attempt is logged, without the body, to `sends.log` in the state folder.
 
+**Read-only connections:** the sign-in page lets you approve a client as **Read only**. That connection doesn't see `add_event`, `add_reminder`, `create_note`, `append_to_note`, `create_email_draft`, `prepare_email_send` or `send_email`, and is refused if it calls them anyway. A refresh can never widen it. Use it for anything that reads mail on a schedule, so a prompt injected through an email has nothing to act with. Clients approved before this existed keep full access until they sign in again.
+
 ## How it fits together
 
 ```
@@ -79,6 +81,7 @@ Rebuilding the app changes its code signature, so macOS may ask for permission a
 | Test OAuth end to end | `uv run python tests/test_oauth_flow.py` |
 | Test send confirmation | `uv run python tests/test_send_confirm.py` |
 | Test the send guard | `uv run python tests/test_send_guard.py` |
+| Test read-only connections | `uv run python tests/test_read_only.py` |
 | Direct-send log | `tail ~/Library/Application\ Support/life/sends.log` |
 | Test registration limits | `uv run python tests/test_limits.py` |
 | Test Notes/Mail as Life | `launchctl submit -l local.life.selftest -o /tmp/life-selftest.log -- ~/Applications/Life.app/Contents/MacOS/Life selftest` (creates one test note and one test draft) |

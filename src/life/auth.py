@@ -56,6 +56,17 @@ MAX_CLIENTS = 50  # dynamic registration is open to anyone, so cap what it can s
 CLIENT_IDLE_EVICT = 60 * 60  # at the cap, forget clients over an hour old that hold no tokens
 MAX_PENDING = 100  # parked sign-in requests held in memory
 
+# Scopes. A client approved as "read only" gets only SCOPE_READ, and server.py hides and refuses
+# every tool that changes or sends anything. Tokens issued before scopes existed carry no scopes
+# and keep full access until that client signs in again.
+SCOPE_READ = "life:read"
+SCOPE_WRITE = "life:write"
+
+
+def can_write(scopes: list[str] | None) -> bool:
+    return not scopes or SCOPE_WRITE in scopes
+
+
 # Redirect hosts allowed by default: Claude (web/desktop/mobile) and local clients (Claude Code, MCP Inspector).
 DEFAULT_REDIRECT_HOSTS = "claude.ai,claude.com,localhost,127.0.0.1"
 
@@ -222,6 +233,10 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
 <form method="post" action="{self.issuer_url}/login">
 <input type="hidden" name="req" value="{html.escape(req_id)}">
 <label>Owner passphrase<input type="password" name="passphrase" autocomplete="current-password" autofocus required></label>
+<fieldset style="border:1px solid #ddd;border-radius:8px;margin:.6rem 0;padding:.4rem .8rem"><legend>Access</legend>
+<label style="display:block;margin:.3rem 0"><input type="radio" name="access" value="full" checked style="width:auto;margin-right:.5rem">Full: read, add and send</label>
+<label style="display:block;margin:.3rem 0"><input type="radio" name="access" value="read" style="width:auto;margin-right:.5rem">Read only: can look, can't add, change or send anything</label>
+</fieldset>
 <button type="submit">Approve</button></form></body></html>"""
         return HTMLResponse(
             body,
@@ -274,10 +289,13 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
         if self._pending.pop(req_id, None) is None:  # single use, even under concurrent submits
             return HTMLResponse("This sign-in link has expired. Start the connection again.", status_code=400)
 
+        # The owner picks the access on this page; whatever scopes the client asked for are ignored.
+        read_only = str(form.get("access", "full")) == "read"
+        scopes = [SCOPE_READ] if read_only else [SCOPE_READ, SCOPE_WRITE]
         code = secrets.token_urlsafe(32)
         self._codes[code] = AuthorizationCode(
             code=code,
-            scopes=p.params.scopes or [],
+            scopes=scopes,
             expires_at=time.time() + CODE_TTL,
             client_id=p.client_id,
             code_challenge=p.params.code_challenge,
@@ -286,7 +304,7 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
             resource=self.resource_url,
             subject="owner",
         )
-        log.info("approved client %s", p.client_id)
+        log.info("approved client %s (%s)", p.client_id, "read only" if read_only else "full access")
         return RedirectResponse(
             construct_redirect_uri(str(p.params.redirect_uri), code=code, state=p.params.state),
             status_code=302,
@@ -329,7 +347,9 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
 
     async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]) -> OAuthToken:
         self._refresh.pop(_h(refresh_token.token), None)  # rotate
-        return self._issue(client.client_id, scopes or refresh_token.scopes)
+        # A refresh can only keep or narrow access, never widen it.
+        kept = [s for s in (scopes or refresh_token.scopes) if s in refresh_token.scopes]
+        return self._issue(client.client_id, kept or refresh_token.scopes)
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         d = self._access.get(_h(token))

@@ -22,6 +22,7 @@ import sys
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
+from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.settings import AuthSettings, ClientRegistrationOptions, RevocationOptions
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
@@ -53,6 +54,34 @@ READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 # Sends mail outside the Mac: marked destructive + open-world so clients ask before calling it.
 SEND = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+
+
+# Tools that change or send something. A read-only connection doesn't see them and can't call them.
+WRITE_TOOLS = {"add_event", "add_reminder", "create_note", "append_to_note", "create_email_draft",
+               "prepare_email_send", "send_email"}
+
+
+def _read_only() -> bool:
+    """True when this request comes over a connection the owner approved as read only."""
+    from .auth import can_write
+    tok = get_access_token()
+    return tok is not None and not can_write(tok.scopes)
+
+
+def _require_write() -> None:
+    if _read_only():
+        raise PermissionError("This Life connection is read only, so it can't add, change or send anything.")
+
+
+def hide_write_tools_when_read_only(mcp: FastMCP) -> None:
+    """Replace FastMCP's tools/list handler so read-only connections only see read tools."""
+    full_list = mcp.list_tools
+
+    async def list_tools():
+        tools = await full_list()
+        return [t for t in tools if t.name not in WRITE_TOOLS] if _read_only() else tools
+
+    mcp._mcp_server.list_tools()(list_tools)
 
 
 def register_tools(mcp: FastMCP) -> None:
@@ -90,6 +119,7 @@ def register_tools(mcp: FastMCP) -> None:
             notes: Optional notes.
             calendar: Calendar name. Defaults to the default calendar for new events.
         """
+        _require_write()
         return store().add_event(
             title, parse_dt(start), parse_dt(end) if end else None, all_day, location, notes, calendar
         )
@@ -121,6 +151,7 @@ def register_tools(mcp: FastMCP) -> None:
             priority: 0 = none, 1 = high, 5 = medium, 9 = low.
             list_name: Reminders list name. Defaults to the default list.
         """
+        _require_write()
         due_dt = parse_dt(due) if due else None
         all_day = bool(due) and len(due) == 10
         return store().add_reminder(title, due_dt, all_day, notes, priority, list_name)
@@ -161,11 +192,13 @@ def register_notes_tools(mcp: FastMCP) -> None:
             body: Note text.
             folder: Folder name. Defaults to the default Notes folder.
         """
+        _require_write()
         return notes.create(title, body, folder)
 
     @mcp.tool(annotations=WRITE)
     def append_to_note(note_id: str, text: str) -> dict:
         """Append text to the end of an existing note. Existing content is never removed."""
+        _require_write()
         return notes.append(note_id, text)
 
 
@@ -222,6 +255,7 @@ def register_mail_tools(mcp: FastMCP, confirmations: SendConfirmations | None,
             bcc: Bcc addresses.
             sender: From address (must be one of your Mail accounts). Defaults to Mail's default.
         """
+        _require_write()
         return mail.create_draft(to, subject, body, cc, bcc, sender)
 
     if confirmations is not None:
@@ -242,6 +276,7 @@ def register_mail_tools(mcp: FastMCP, confirmations: SendConfirmations | None,
                 bcc: Bcc addresses.
                 sender: From address (one of your Mail accounts). Defaults to Mail's default.
             """
+            _require_write()
             return confirmations.park(to, subject, body, cc, bcc, sender)
 
         @mcp.tool(annotations=SEND)
@@ -266,6 +301,7 @@ def register_mail_tools(mcp: FastMCP, confirmations: SendConfirmations | None,
                 bcc: Bcc addresses.
                 sender: From address (one of your Mail accounts). Defaults to Mail's default.
             """
+            _require_write()
             to, cc, bcc = mail.check_addresses(to), mail.check_addresses(cc), mail.check_addresses(bcc)
             if not to:
                 raise ValueError("At least one recipient is required")
@@ -335,6 +371,7 @@ def build_http(port: int, public_url: str | None) -> FastMCP:
             allowed_origins=allowed_origins,
         ),
     )
+    hide_write_tools_when_read_only(mcp)
     mcp.custom_route("/login", methods=["GET"])(provider.login_get)
     mcp.custom_route("/login", methods=["POST"])(provider.login_post)
     add_icon_routes(mcp)
