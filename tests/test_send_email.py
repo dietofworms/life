@@ -2,10 +2,11 @@
 import asyncio, os, secrets, sys, tempfile
 
 os.environ["LIFE_STATE_DIR"] = tempfile.mkdtemp(prefix="life-sendmail-test-")
-from life import auth, mail, server
+from life import auth, mail, send_guard, server
 
 sent = []
 mail.send_now = lambda *a, **k: sent.append(a)  # stub: never touch Mail.app in tests
+send_guard.sent_addresses = lambda days: {"a@example.com", "c@example.com"}  # stub: past recipients
 auth.set_passphrase(secrets.token_urlsafe(16))
 mcp = server.build_http(8798, "https://life.example.ts.net")
 
@@ -27,6 +28,15 @@ async def main():
             check(f"rejects {bad['to']}", not sent)
     await mcp.call_tool("send_email", {"to": ["a@example.com"], "subject": "Hi", "body": "Body", "cc": ["c@example.com"]})
     check("sends once with the given fields", len(sent) == 1 and sent[0][:5] == (["a@example.com"], "Hi", "Body", ["c@example.com"], []))
+    for label, args in (("unknown To", {"to": ["stranger@evil.example"]}),
+                        ("unknown Bcc", {"to": ["a@example.com"], "bcc": ["stranger@evil.example"]})):
+        try:
+            await mcp.call_tool("send_email", {"subject": "x", "body": "secret", **args}); ok = False
+        except Exception as exc:
+            ok = "prepare_email_send" in str(exc)
+        check(f"guard refuses {label} and points to prepare_email_send", ok and len(sent) == 1)
+    log = open(os.path.join(os.environ["LIFE_STATE_DIR"], "sends.log")).read()
+    check("send log records the send and the refusals, never the body", '"sent"' in log and '"refused"' in log and "secret" not in log)
 
 asyncio.run(main())
 print(f"\n{sum(results)}/{len(results)} passed")

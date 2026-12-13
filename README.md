@@ -23,6 +23,13 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 
 **How sending is protected:** the review page shows exactly what will be sent, and **Send needs your owner passphrase**. The review link is handed to Claude, so the link alone must never be enough: anything that can make web requests could otherwise press Send, for example after a prompt injected through an email. Wrong passphrases count toward the same lockout as sign-in (5 per 15 minutes). The POST must also come from the page itself, checked by its `Origin` header. Links are single use and kept in memory only. Set `LIFE_DISABLE_MAIL=1` or `LIFE_DISABLE_NOTES=1` in the LaunchAgent to leave those tools out entirely.
 
+**How `send_email` is guarded** ([src/life/send_guard.py](src/life/send_guard.py)): an email Claude reads can carry instructions, so Life checks every direct send itself and fails closed. It refuses, and sends nothing, when:
+- any To, Cc or Bcc address isn't someone you've emailed in the last year (from Mail's Sent mailboxes, re-read hourly) or listed in `LIFE_SEND_ALLOW`
+- `LIFE_SEND_MAX_PER_HOUR` direct sends (default 5) already went out in the last hour
+- the check of past recipients fails, or `LIFE_DIRECT_SEND=0`
+
+A refusal tells Claude to use `prepare_email_send` instead, so a new recipient always gets the passphrase review page. Addresses you approve there count as known straight away. Every attempt is logged, without the body, to `sends.log` in the state folder.
+
 ## How it fits together
 
 ```
@@ -71,6 +78,8 @@ Rebuilding the app changes its code signature, so macOS may ask for permission a
 | Sign out every client | `uv run life-passphrase --revoke-all`, then restart |
 | Test OAuth end to end | `uv run python tests/test_oauth_flow.py` |
 | Test send confirmation | `uv run python tests/test_send_confirm.py` |
+| Test the send guard | `uv run python tests/test_send_guard.py` |
+| Direct-send log | `tail ~/Library/Application\ Support/life/sends.log` |
 | Test registration limits | `uv run python tests/test_limits.py` |
 | Test Notes/Mail as Life | `launchctl submit -l local.life.selftest -o /tmp/life-selftest.log -- ~/Applications/Life.app/Contents/MacOS/Life selftest` (creates one test note and one test draft) |
 | Test tools via stdio (in Terminal) | `open smoke_test.command` |

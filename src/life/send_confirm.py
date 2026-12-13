@@ -52,8 +52,10 @@ class Pending:
 
 
 class SendConfirmations:
-    def __init__(self, origin: str, verify_owner: Callable[[str, str], Awaitable[str]]) -> None:
+    def __init__(self, origin: str, verify_owner: Callable[[str, str], Awaitable[str]],
+                 on_sent: Callable[[list[str]], None] | None = None) -> None:
         self.origin = origin.rstrip("/")
+        self.on_sent = on_sent  # told the recipients of each owner-approved send (the send guard learns them)
         self.verify_owner = verify_owner  # async (passphrase, context) -> "ok" | "wrong" | "locked"
         self._pending: dict[str, Pending] = {}
         self._lock = asyncio.Lock()
@@ -155,4 +157,6 @@ input{{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 
             log.exception("send failed")
             return self._page("Not sent", f"<p>Mail couldn't send it: {html.escape(str(exc))}</p>", 500)
         log.info("email sent after owner confirmation")
+        if self.on_sent:
+            self.on_sent(p.to + p.cc + p.bcc)
         return self._page("Sent", f"<p>Sent to {html.escape(', '.join(p.to + p.cc + p.bcc))}.</p>")
