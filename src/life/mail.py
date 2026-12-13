@@ -130,7 +130,7 @@ def create_draft(to: list[str], subject: str, body: str, cc=None, bcc=None, send
 
 
 def send_now(to: list[str], subject: str, body: str, cc=None, bcc=None, sender=None) -> None:
-    """Only called from the owner-confirmation page, never directly by a tool."""
+    """Sends immediately. Called by the owner-confirmation page and the send_email tool."""
     to, cc, bcc = check_addresses(to), check_addresses(cc), check_addresses(bcc)
     ok = jxa.run(_COMPOSE + "return msg.send();",
                  to=to, cc=cc, bcc=bcc, subject=subject, body=body, sender=sender)

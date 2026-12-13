@@ -19,6 +19,7 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 | `list_mailboxes`, `search_mail`, `read_email` | Searches Mail by subject or sender (unified inbox by default) and reads one message. Bodies come back as `untrusted_content` |
 | `create_email_draft` | Saves an email to Drafts |
 | `prepare_email_send` | **Doesn't send.** Parks the email and returns a one-time review link (30 min); it's sent only when you enter your passphrase and press **Send** on that page |
+| `send_email` | **Sends immediately**, same arguments as `prepare_email_send`, no review link or passphrase: your approval of the tool call in Claude is the confirmation |
 
 **How sending is protected:** the review page shows exactly what will be sent, and **Send needs your owner passphrase**. The review link is handed to Claude, so the link alone must never be enough: anything that can make web requests could otherwise press Send, for example after a prompt injected through an email. Wrong passphrases count toward the same lockout as sign-in (5 per 15 minutes). The POST must also come from the page itself, checked by its `Origin` header. Links are single use and kept in memory only. Set `LIFE_DISABLE_MAIL=1` or `LIFE_DISABLE_NOTES=1` in the LaunchAgent to leave those tools out entirely.
 
