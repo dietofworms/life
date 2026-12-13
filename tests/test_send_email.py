@@ -17,6 +17,10 @@ def check(name, cond):
 async def main():
     tools = {t.name: t for t in await mcp.list_tools()}
     check("send_email and prepare_email_send both registered", "send_email" in tools and "prepare_email_send" in tools)
+    check("every tool says whether it only reads", all(t.annotations and t.annotations.readOnlyHint is not None for t in tools.values()))
+    check("calendar and reminder reads marked read-only, adds not",
+          tools["list_events"].annotations.readOnlyHint and tools["list_reminders"].annotations.readOnlyHint
+          and not tools["add_event"].annotations.readOnlyHint and not tools["add_reminder"].annotations.readOnlyHint)
     a = tools["send_email"].annotations
     check("send_email marked destructive and open-world", a.destructiveHint and a.openWorldHint and not a.readOnlyHint)
     check("same arguments as prepare_email_send",

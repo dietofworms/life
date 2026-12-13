@@ -49,8 +49,14 @@ def store() -> Store:
     return _store
 
 
+READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+# Sends mail outside the Mac: marked destructive + open-world so clients ask before calling it.
+SEND = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
+WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+
+
 def register_tools(mcp: FastMCP) -> None:
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     def list_events(start: str | None = None, end: str | None = None, calendar: str | None = None) -> list[dict]:
         """List Apple Calendar events in a time range.
 
@@ -63,7 +69,7 @@ def register_tools(mcp: FastMCP) -> None:
         e = parse_dt(end) if end else s + timedelta(days=7)
         return store().list_events(s, e, calendar)
 
-    @mcp.tool()
+    @mcp.tool(annotations=WRITE)
     def add_event(
         title: str,
         start: str,
@@ -88,7 +94,7 @@ def register_tools(mcp: FastMCP) -> None:
             title, parse_dt(start), parse_dt(end) if end else None, all_day, location, notes, calendar
         )
 
-    @mcp.tool()
+    @mcp.tool(annotations=READ)
     def list_reminders(list_name: str | None = None, include_completed: bool = False) -> list[dict]:
         """List Apple Reminders.
 
@@ -98,7 +104,7 @@ def register_tools(mcp: FastMCP) -> None:
         """
         return store().list_reminders(list_name, include_completed)
 
-    @mcp.tool()
+    @mcp.tool(annotations=WRITE)
     def add_reminder(
         title: str,
         due: str | None = None,
@@ -118,12 +124,6 @@ def register_tools(mcp: FastMCP) -> None:
         due_dt = parse_dt(due) if due else None
         all_day = bool(due) and len(due) == 10
         return store().add_reminder(title, due_dt, all_day, notes, priority, list_name)
-
-
-READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
-# Sends mail outside the Mac: marked destructive + open-world so clients ask before calling it.
-SEND = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
-WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 
 
 def _on(name: str) -> bool:
