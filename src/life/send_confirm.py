@@ -5,8 +5,11 @@ one-time review URL. Mail goes out only when the owner presses Send on that page
   * requires the owner passphrase. The review URL is handed to Claude, so the link alone must
     never be enough: anything that can make HTTP requests could otherwise press Send.
     Wrong passphrases count toward the same lockout as sign-in.
-  * must be a POST with an Origin header equal to this server's own origin (blocks cross-site
-    posts from other web pages).
+  * must be a same-origin POST (blocks cross-site posts from other web pages): the Origin
+    header must equal this server's origin, or, where a browser sends `Origin: null`, the
+    browser-set Sec-Fetch-Site header must say "same-origin". The pages use
+    `Referrer-Policy: same-origin` because `no-referrer` makes WebKit (iOS Safari and in-app
+    browsers) send `Origin: null` on the form post, which refused every send from an iPhone.
 Tokens are 256-bit, single use, expire after 30 minutes, and live only in memory.
 """
 
@@ -33,7 +36,7 @@ _HEADERS = {
     "Cache-Control": "no-store",
     "X-Frame-Options": "DENY",
     "Content-Security-Policy": "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'",
-    "Referrer-Policy": "no-referrer",
+    "Referrer-Policy": "same-origin",  # not no-referrer: that turns Origin into "null"
 }
 
 
@@ -114,10 +117,17 @@ input{{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;margin:.4rem 
 <form method="post"><input type="hidden" name="action" value="cancel"><button class="cancel" type="submit">Cancel</button></form>
 <p style="color:#666">Link expires in {mins} min.</p>""", status)
 
-    async def decide(self, request: Request) -> Response:
+    def _same_origin(self, request: Request) -> bool:
         origin = request.headers.get("origin", "")
-        if not origin or urlparse(origin)._replace(path="").geturl().rstrip("/") != self.origin:
-            log.warning("send confirmation refused: bad Origin %r", origin)
+        if origin and origin != "null":
+            return urlparse(origin)._replace(path="").geturl().rstrip("/") == self.origin
+        # Origin absent or "null": trust only the browser-set (unforgeable by pages) fetch metadata.
+        return request.headers.get("sec-fetch-site", "") == "same-origin"
+
+    async def decide(self, request: Request) -> Response:
+        if not self._same_origin(request):
+            log.warning("send confirmation refused: Origin %r, Sec-Fetch-Site %r",
+                        request.headers.get("origin"), request.headers.get("sec-fetch-site"))
             return self._page("Refused", "<p>This confirmation must come from the Life review page.</p>", 403)
         form = await request.form()
         token = request.path_params["token"]
