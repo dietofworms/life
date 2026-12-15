@@ -48,6 +48,12 @@ STORE_FILE = STATE_DIR / "oauth-store.json"
 
 ACCESS_TTL = 60 * 60  # 1 hour
 REFRESH_TTL = 60 * 60 * 24 * 30  # 30 days, rotated on every use
+# A rotated-out refresh token keeps working until the client is seen using what replaced it
+# (its new access or refresh token), for at most this long. Without this, two refreshes racing
+# with the same token, or a refresh whose response was lost in transit, end with the client
+# holding only a dead token: every call then gets 401 and Claude drops the connector.
+ROTATION_GRACE = 60 * 60 * 24
+_PRIVATE_KEYS = ("parent",)
 CODE_TTL = 5 * 60
 PENDING_TTL = 10 * 60
 MAX_FAILURES = 5
@@ -73,6 +79,10 @@ DEFAULT_REDIRECT_HOSTS = "claude.ai,claude.com,localhost,127.0.0.1"
 
 def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _public(d: dict) -> dict:
+    return {k: v for k, v in d.items() if k not in _PRIVATE_KEYS}
 
 
 def _write_private(path: Path, data: dict) -> None:
@@ -317,17 +327,18 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
         c = self._codes.get(authorization_code)
         return c if c and c.client_id == client.client_id else None
 
-    def _issue(self, client_id: str, scopes: list[str]) -> OAuthToken:
+    def _issue(self, client_id: str, scopes: list[str], parent: str | None = None) -> OAuthToken:
+        """`parent`: hash of the refresh token this replaces; it is retired once either new token is used."""
         access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
         now = int(time.time())
         self._access[_h(access)] = AccessToken(
             token="", client_id=client_id, scopes=scopes, expires_at=now + ACCESS_TTL,
             resource=self.resource_url, subject="owner",
-        ).model_dump()
+        ).model_dump() | ({"parent": parent} if parent else {})
         self._refresh[_h(refresh)] = RefreshToken(
             token="", client_id=client_id, scopes=scopes, expires_at=now + REFRESH_TTL,
             resource=self.resource_url, subject="owner",
-        ).model_dump()
+        ).model_dump() | ({"parent": parent} if parent else {})
         self._save()
         return OAuthToken(
             access_token=access, token_type="Bearer", expires_in=ACCESS_TTL,
@@ -343,19 +354,35 @@ After you approve, you'll be sent back to <code>{html.escape(redirect_host or ""
         d = self._refresh.get(_h(refresh_token))
         if not d or d["client_id"] != client.client_id:
             return None
-        return RefreshToken(**{**d, "token": refresh_token})
+        if d.get("expires_at") and d["expires_at"] < time.time():
+            return None
+        return RefreshToken(**{**_public(d), "token": refresh_token})
+
+    def _retire_parent(self, entry: dict) -> None:
+        """The client has the tokens that replaced `entry`'s parent, so the parent can go."""
+        parent = entry.pop("parent", None)
+        if parent is not None:
+            self._refresh.pop(parent, None)
+            self._save()
 
     async def exchange_refresh_token(self, client: OAuthClientInformationFull, refresh_token: RefreshToken, scopes: list[str]) -> OAuthToken:
-        self._refresh.pop(_h(refresh_token.token), None)  # rotate
+        h = _h(refresh_token.token)
+        d = self._refresh.get(h)
+        if d is None:
+            raise TokenError("invalid_grant", "refresh token no longer valid")
+        self._retire_parent(d)  # using this token proves the client got it
+        # Rotate, but keep the old token usable until a replacement is seen in use (see ROTATION_GRACE).
+        d["expires_at"] = min(d.get("expires_at") or REFRESH_TTL + time.time(), int(time.time()) + ROTATION_GRACE)
         # A refresh can only keep or narrow access, never widen it.
         kept = [s for s in (scopes or refresh_token.scopes) if s in refresh_token.scopes]
-        return self._issue(client.client_id, kept or refresh_token.scopes)
+        return self._issue(client.client_id, kept or refresh_token.scopes, parent=h)
 
     async def load_access_token(self, token: str) -> AccessToken | None:
         d = self._access.get(_h(token))
         if not d or (d.get("expires_at") and d["expires_at"] < time.time()):
             return None
-        return AccessToken(**{**d, "token": token})
+        self._retire_parent(d)
+        return AccessToken(**{**_public(d), "token": token})
 
     async def revoke_token(self, token) -> None:
         # Revoke everything issued to this client (access + refresh).

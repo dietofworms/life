@@ -89,10 +89,22 @@ def main() -> None:
         r = c.post("/mcp", json=init, headers={**H, "Authorization": "Bearer " + secrets.token_urlsafe(32)})
         check("forged token -> 401", r.status_code == 401)
 
-        r = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": t["refresh_token"], "client_id": client_id})
+        def refresh(tok):
+            return c.post("/token", data={"grant_type": "refresh_token", "refresh_token": tok, "client_id": client_id})
+        r = refresh(t["refresh_token"])
         check("refresh ok", r.status_code == 200)
-        r2 = c.post("/token", data={"grant_type": "refresh_token", "refresh_token": t["refresh_token"], "client_id": client_id})
-        check("old refresh token rotated out", r2.status_code == 400)
+        new = r.json()
+        check("refresh rotates to a new token", new["refresh_token"] != t["refresh_token"])
+        r2 = refresh(t["refresh_token"])
+        check("racing refresh with the same token still works (no 401 lockout)", r2.status_code == 200)
+        r = c.post("/mcp", json=init, headers={**H, "Authorization": "Bearer " + r2.json()["access_token"]})
+        check("token from the racing refresh works", r.status_code == 200)
+        check("old refresh token retired once its replacement is used", refresh(t["refresh_token"]).status_code == 400)
+        check("the other new refresh token still works", refresh(new["refresh_token"]).status_code == 200)
+        r2_refresh = r2.json()["refresh_token"]
+        n1 = refresh(r2_refresh).json()
+        n2 = refresh(n1["refresh_token"]).json()
+        check("using a new refresh token retires its parent", refresh(r2_refresh).status_code == 400 and "refresh_token" in n2)
 
         store = open(os.path.join(state, "oauth-store.json")).read()
         check("raw tokens not stored on disk", t["access_token"] not in store and t["refresh_token"] not in store)
