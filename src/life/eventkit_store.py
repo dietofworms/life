@@ -156,6 +156,7 @@ class Store:
                 "location": e.location(),
                 "notes": e.notes(),
                 "calendar": e.calendar().title(),
+                "repeats": bool(e.hasRecurrenceRules()),
             }
             for e in events
         ]
@@ -193,6 +194,45 @@ class Store:
             "end": _from_nsdate(ev.endDate()),
             "calendar": ev.calendar().title(),
         }
+
+    def delete_event(self, event_id: str, start: datetime | None = None, future: bool = False) -> dict:
+        """Delete one event. For a repeating event, `start` picks the occurrence (as list_events
+        gives it); only that occurrence goes unless `future` is set, which also removes later ones."""
+        self.ensure_access(EK.EKEntityTypeEvent)
+        ev = self.ek.eventWithIdentifier_(event_id)
+        if ev is None:
+            raise ValueError(f"No event with id {event_id!r}")
+        repeats = bool(ev.hasRecurrenceRules())
+        if repeats:
+            if start is None:
+                raise ValueError("This event repeats: give the start of the occurrence to delete, as list_events returns it")
+            target = _to_nsdate(start).timeIntervalSince1970()
+            pred = self.ek.predicateForEventsWithStartDate_endDate_calendars_(
+                _to_nsdate(start - timedelta(days=1)), _to_nsdate(start + timedelta(days=1)), [ev.calendar()])
+            matches = [e for e in (self.ek.eventsMatchingPredicate_(pred) or [])
+                       if e.eventIdentifier() == event_id
+                       and abs(e.startDate().timeIntervalSince1970() - target) < 60]
+            if not matches:
+                raise ValueError(f"Event {event_id!r} has no occurrence starting at {start.isoformat()}")
+            ev = matches[0]
+        elif start is not None and abs(ev.startDate().timeIntervalSince1970() - _to_nsdate(start).timeIntervalSince1970()) >= 60:
+            raise ValueError(f"Event {event_id!r} starts at {_from_nsdate(ev.startDate())}, not {start.isoformat()}")
+        if not ev.calendar().allowsContentModifications():
+            raise PermissionError(f"Calendar {ev.calendar().title()!r} is read only")
+        info = {
+            "id": event_id,
+            "title": ev.title(),
+            "start": _from_nsdate(ev.startDate()),
+            "end": _from_nsdate(ev.endDate()),
+            "calendar": ev.calendar().title(),
+            "repeats": repeats,
+            "deleted": "this and future occurrences" if repeats and future else "this occurrence" if repeats else "event",
+        }
+        span = EK.EKSpanFutureEvents if repeats and future else EK.EKSpanThisEvent
+        ok, err = self.ek.removeEvent_span_commit_error_(ev, span, True, None)
+        if not ok:
+            raise RuntimeError(f"Failed to delete event: {err}")
+        return info
 
     # --- reminders ---
 

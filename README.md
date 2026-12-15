@@ -12,6 +12,7 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 |---|---|
 | `list_events` | Lists events in a time range (default: the next 7 days), optionally from one calendar |
 | `add_event` | Creates an event (title, start/end, all-day, location, notes, calendar) |
+| `delete_event` | Deletes an event by its `list_events` id. For a repeating event, pass the occurrence's `start`: only that occurrence goes unless `future_occurrences` is true. Marked destructive, so clients ask first |
 | `list_reminders` | Lists incomplete reminders (optionally including completed ones), optionally from one list |
 | `add_reminder` | Creates a reminder (title, due date, notes, priority, list) |
 | `list_note_folders`, `search_notes`, `read_note` | Browses and searches Notes (title and text); locked notes stay unreadable |
@@ -30,7 +31,7 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 
 A refusal tells Claude to use `prepare_email_send` instead, so a new recipient always gets the passphrase review page. Addresses you approve there count as known straight away. Every attempt is logged, without the body, to `sends.log` in the state folder.
 
-**Read-only connections:** the sign-in page lets you approve a client as **Read only**. That connection doesn't see `add_event`, `add_reminder`, `create_note`, `append_to_note`, `create_email_draft`, `prepare_email_send` or `send_email`, and is refused if it calls them anyway. A refresh can never widen it. Use it for anything that reads mail on a schedule, so a prompt injected through an email has nothing to act with. Clients approved before this existed keep full access until they sign in again.
+**Read-only connections:** the sign-in page lets you approve a client as **Read only**. That connection doesn't see `add_event`, `delete_event`, `add_reminder`, `create_note`, `append_to_note`, `create_email_draft`, `prepare_email_send` or `send_email`, and is refused if it calls them anyway. A refresh can never widen it. Use it for anything that reads mail on a schedule, so a prompt injected through an email has nothing to act with. Clients approved before this existed keep full access until they sign in again.
 
 ## How it fits together
 
