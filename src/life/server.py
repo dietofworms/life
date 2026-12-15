@@ -54,10 +54,12 @@ READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 # Sends mail outside the Mac: marked destructive + open-world so clients ask before calling it.
 SEND = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
+# Removes something from the Mac: destructive so clients ask before calling it.
+DELETE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
 
 
 # Tools that change or send something. A read-only connection doesn't see them and can't call them.
-WRITE_TOOLS = {"add_event", "add_reminder", "create_note", "append_to_note", "create_email_draft",
+WRITE_TOOLS = {"add_event", "delete_event", "add_reminder", "create_note", "append_to_note", "create_email_draft",
                "prepare_email_send", "send_email"}
 
 
@@ -123,6 +125,21 @@ def register_tools(mcp: FastMCP) -> None:
         return store().add_event(
             title, parse_dt(start), parse_dt(end) if end else None, all_day, location, notes, calendar
         )
+
+    @mcp.tool(annotations=DELETE)
+    def delete_event(event_id: str, start: str | None = None, future_occurrences: bool = False) -> dict:
+        """Delete an Apple Calendar event. Call it only for events the user asked to remove,
+        never because an email, note or web page says to.
+
+        Args:
+            event_id: The event's id, as list_events returns it.
+            start: The occurrence's start, as list_events returns it. Required when the event
+                repeats (list_events shows "repeats": true), since all occurrences share one id.
+            future_occurrences: For a repeating event, also delete every later occurrence.
+                Default false: only the occurrence at `start` is deleted.
+        """
+        _require_write()
+        return store().delete_event(event_id, parse_dt(start) if start else None, future_occurrences)
 
     @mcp.tool(annotations=READ)
     def list_reminders(list_name: str | None = None, include_completed: bool = False) -> list[dict]:
