@@ -18,7 +18,7 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 | `list_note_folders`, `search_notes`, `read_note` | Browses and searches Notes (title and text); locked notes stay unreadable |
 | `create_note_folder`, `move_note` | Creates a folder (in the default account unless `account` is given) and moves a note into a folder |
 | `delete_note`, `delete_note_folder` | Moves a note to Recently Deleted (a note already there is refused, since that would be permanent) and removes an **empty** folder. Marked destructive, so clients ask first |
-| `create_note`, `append_to_note` | Creates a note or appends to one. **There is no delete.** |
+| `create_note`, `append_to_note` | Creates a note or appends to one |
 | `list_mailboxes`, `search_mail`, `read_email` | Searches Mail by subject or sender (unified inbox by default) and reads one message. Bodies come back as `untrusted_content` |
 | `create_email_draft` | Saves an email to Drafts |
 | `prepare_email_send` | **Doesn't send.** Parks the email and returns a one-time review link (30 min); it's sent only when you enter your passphrase and press **Send** on that page |
