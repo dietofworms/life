@@ -1,4 +1,7 @@
-"""Apple Notes via JXA: list folders, search, read, create, append. Deliberately no delete."""
+"""Apple Notes via JXA: list folders, search, read, create, append, organise into folders.
+
+Deleting a note only moves it to Recently Deleted (a note already there is refused, since a
+delete there is permanent), and only an empty folder can be removed."""
 
 from __future__ import annotations
 
@@ -91,3 +94,72 @@ def append(note_id: str, text: str) -> dict:
       n.body = n.body() + args.html;
       return {id: n.id(), title: n.name(), modified: n.modificationDate().toISOString()};
     """, id=note_id, html=_to_html(text))
+
+
+# Shared JXA helper: find a folder by name, optionally in one account; refuse an ambiguous name.
+_FIND = """
+  function findFolder(Notes, name, account) {
+    const hits = [];
+    Notes.accounts().forEach(a => {
+      if (account && a.name() !== account) return;
+      a.folders().forEach(f => { if (f.name() === name) hits.push([a.name(), f]); });
+    });
+    if (!hits.length) throw new Error('No Notes folder named ' + name + (account ? ' in ' + account : ''));
+    if (hits.length > 1) throw new Error('More than one folder is named ' + name + ': pass account (' +
+      hits.map(h => h[0]).join(', ') + ')');
+    return hits[0][1];
+  }
+  function isRecentlyDeleted(f) { return f.name() === "Recently Deleted"; }
+"""
+
+
+def create_folder(name: str, account: str | None = None) -> dict:
+    name = name.strip()
+    if not name:
+        raise ValueError("Folder name can't be empty.")
+    return jxa.run(_FIND + """
+      const Notes = Application('Notes');
+      const acct = args.account ? Notes.accounts.byName(args.account) : Notes.defaultAccount();
+      const acctName = acct.name();
+      const existing = acct.folders().filter(f => f.name() === args.name);
+      if (existing.length) return {folder: args.name, account: acctName, created: false};
+      const f = Notes.Folder({name: args.name});
+      acct.folders.push(f);
+      return {folder: args.name, account: acctName, created: true};
+    """, name=name, account=account)
+
+
+def move(note_id: str, folder: str, account: str | None = None) -> dict:
+    return jxa.run(_FIND + """
+      const Notes = Application('Notes');
+      const n = Notes.notes.byId(args.id);
+      const title = n.name(), from = n.container().name();
+      const target = findFolder(Notes, args.folder, args.account);
+      if (isRecentlyDeleted(target)) throw new Error('Use delete_note to remove a note.');
+      if (from === target.name()) return {id: args.id, title: title, folder: from, moved: false};
+      Notes.move(n, {to: target});
+      return {id: args.id, title: title, from: from, folder: target.name(), moved: true};
+    """, id=note_id, folder=folder, account=account)
+
+
+def delete(note_id: str) -> dict:
+    return jxa.run(_FIND + """
+      const Notes = Application('Notes');
+      const n = Notes.notes.byId(args.id);
+      const title = n.name(), c = n.container();
+      if (isRecentlyDeleted(c)) throw new Error('That note is already in Recently Deleted; deleting it there is permanent, so Life won\\'t.');
+      Notes.delete(n);
+      return {id: args.id, title: title, from: c.name(), deleted: 'moved to Recently Deleted'};
+    """, id=note_id)
+
+
+def delete_folder(folder: str, account: str | None = None) -> dict:
+    return jxa.run(_FIND + """
+      const Notes = Application('Notes');
+      const f = findFolder(Notes, args.folder, args.account);
+      if (isRecentlyDeleted(f)) throw new Error("Recently Deleted can't be removed.");
+      if (f.notes.length || f.folders.length) throw new Error('Folder ' + args.folder + ' is not empty (' +
+        f.notes.length + ' notes, ' + f.folders.length + ' subfolders); move or delete them first.');
+      Notes.delete(f);
+      return {folder: args.folder, deleted: true};
+    """, folder=folder, account=account)
