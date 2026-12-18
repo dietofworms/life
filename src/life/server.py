@@ -498,7 +498,9 @@ def authorize_automation() -> None:
 
 
 def selftest() -> None:
-    """Exercise every Notes/Mail tool under Life's identity. Logs counts only, never content."""
+    """Exercise every Notes/Mail tool under Life's identity. Logs counts only, never content.
+
+    Notes leaves nothing behind but two test notes in Recently Deleted; Mail creates one test draft."""
     import traceback
 
     import time as _t
@@ -525,6 +527,21 @@ def selftest() -> None:
             r = step("read_note", lambda: notes.read(n["id"]))
             if r:
                 print("     read back contains appended line:", "Appended line." in r.get("text", ""))
+            # Organising tools: a scratch folder, a second note, bulk move (one bad id), bulk delete, folder removal.
+            folder = f"Life selftest {stamp}"
+            step("create_note_folder", lambda: notes.create_folder(folder))
+            n2 = step("create_note(2)", lambda: notes.create("Life test note 2", "Safe to delete."))
+            ids = [n["id"]] + ([n2["id"]] if n2 else [])
+            m = step("move_notes", lambda: notes.move_many(ids + ["x-coredata://bogus/ICNote/p0"], folder))
+            if m:
+                print(f"     moved {len(m['moved'])}, failed {len(m['failed'])} (expect {len(ids)} and 1)")
+            d = step("delete_notes", lambda: notes.delete_many(ids))
+            if d:
+                print(f"     deleted {len(d['deleted'])}, failed {len(d['failed'])} (expect {len(ids)} and 0)")
+                again = step("delete_notes(already deleted)", lambda: notes.delete_many(ids))
+                if again:
+                    print(f"     refused {len(again['failed'])} of {len(ids)} already in Recently Deleted")
+            step("delete_note_folder", lambda: notes.delete_folder(folder))
     if _on("MAIL"):
         step("list_mailboxes", mail.list_mailboxes)
         found = step("search_mail(inbox, 7 days)", lambda: mail.search(None, None, None, False, 7, 3))
