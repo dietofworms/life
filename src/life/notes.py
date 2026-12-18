@@ -163,3 +163,57 @@ def delete_folder(folder: str, account: str | None = None) -> dict:
       Notes.delete(f);
       return {folder: args.folder, deleted: true};
     """, folder=folder, account=account)
+
+
+MAX_BULK = 100
+BULK_TIMEOUT = 300
+
+
+def _ids(note_ids: list[str]) -> list[str]:
+    ids = list(dict.fromkeys(i for i in note_ids if i))
+    if not ids:
+        raise ValueError("Pass at least one note id.")
+    if len(ids) > MAX_BULK:
+        raise ValueError(f"At most {MAX_BULK} notes per call; split the list.")
+    return ids
+
+
+def move_many(note_ids: list[str], folder: str, account: str | None = None) -> dict:
+    """Move several notes in one osascript run. Each note succeeds or fails on its own."""
+    return jxa.run(_FIND + """
+      const Notes = Application('Notes');
+      const target = findFolder(Notes, args.folder, args.account);
+      if (isRecentlyDeleted(target)) throw new Error('Use delete_notes to remove notes.');
+      const moved = [], failed = [];
+      args.ids.forEach(id => {
+        let title = null;
+        try {
+          const n = Notes.notes.byId(id);
+          title = n.name();
+          if (n.passwordProtected()) throw new Error('locked notes can only be moved by hand');
+          if (n.container().name() !== target.name()) Notes.move(n, {to: target});
+          moved.push({id: id, title: title});
+        } catch (e) { failed.push({id: id, title: title, error: String(e.message || e)}); }
+      });
+      return {folder: target.name(), moved: moved, failed: failed};
+    """, _timeout=BULK_TIMEOUT, ids=_ids(note_ids), folder=folder, account=account)
+
+
+def delete_many(note_ids: list[str]) -> dict:
+    """Move several notes to Recently Deleted; notes already there are refused."""
+    return jxa.run(_FIND + """
+      const Notes = Application('Notes');
+      const deleted = [], failed = [];
+      args.ids.forEach(id => {
+        let title = null;
+        try {
+          const n = Notes.notes.byId(id);
+          title = n.name();
+          if (isRecentlyDeleted(n.container())) throw new Error('already in Recently Deleted; deleting there is permanent');
+          if (n.passwordProtected()) throw new Error('locked notes can only be deleted by hand');
+          Notes.delete(n);
+          deleted.push({id: id, title: title});
+        } catch (e) { failed.push({id: id, title: title, error: String(e.message || e)}); }
+      });
+      return {deleted: deleted, failed: failed, note: 'Deleted notes are in Recently Deleted for 30 days.'};
+    """, _timeout=BULK_TIMEOUT, ids=_ids(note_ids))

@@ -17,6 +17,7 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 | `add_reminder` | Creates a reminder (title, due date, notes, priority, list) |
 | `list_note_folders`, `search_notes`, `read_note` | Browses and searches Notes (title and text); locked notes stay unreadable |
 | `create_note_folder`, `move_note` | Creates a folder (in the default account unless `account` is given) and moves a note into a folder |
+| `move_notes`, `delete_notes` | Bulk versions: up to 100 notes per call, each reported as done or failed (locked notes can't be moved or deleted by script) |
 | `delete_note`, `delete_note_folder` | Moves a note to Recently Deleted (a note already there is refused, since that would be permanent) and removes an **empty** folder. Marked destructive, so clients ask first |
 | `create_note`, `append_to_note` | Creates a note or appends to one |
 | `list_mailboxes`, `search_mail`, `read_email` | Searches Mail by subject or sender (unified inbox by default) and reads one message. Bodies come back as `untrusted_content` |
@@ -33,7 +34,7 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 
 A refusal tells Claude to use `prepare_email_send` instead, so a new recipient always gets the passphrase review page. Addresses you approve there count as known straight away. Every attempt is logged, without the body, to `sends.log` in the state folder.
 
-**Read-only connections:** the sign-in page lets you approve a client as **Read only**. That connection doesn't see `add_event`, `delete_event`, `add_reminder`, `create_note`, `append_to_note`, `create_note_folder`, `move_note`, `delete_note`, `delete_note_folder`, `create_email_draft`, `prepare_email_send` or `send_email`, and is refused if it calls them anyway. A refresh can never widen it. Use it for anything that reads mail on a schedule, so a prompt injected through an email has nothing to act with. Clients approved before this existed keep full access until they sign in again.
+**Read-only connections:** the sign-in page lets you approve a client as **Read only**. That connection doesn't see `add_event`, `delete_event`, `add_reminder`, `create_note`, `append_to_note`, `create_note_folder`, `move_note`, `move_notes`, `delete_note`, `delete_notes`, `delete_note_folder`, `create_email_draft`, `prepare_email_send` or `send_email`, and is refused if it calls them anyway. A refresh can never widen it. Use it for anything that reads mail on a schedule, so a prompt injected through an email has nothing to act with. Clients approved before this existed keep full access until they sign in again.
 
 ## How it fits together
 
