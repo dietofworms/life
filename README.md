@@ -88,7 +88,7 @@ Rebuilding the app changes its code signature, so macOS may ask for permission a
 | Test read-only connections | `uv run python tests/test_read_only.py` |
 | Direct-send log | `tail ~/Library/Application\ Support/life/sends.log` |
 | Test registration limits | `uv run python tests/test_limits.py` |
-| Test Notes/Mail as Life | `launchctl submit -l local.life.selftest -o /tmp/life-selftest.log -- ~/Applications/Life.app/Contents/MacOS/Life selftest` (creates one test note and one test draft) |
+| Test Notes/Mail as Life | `launchctl submit -l local.life.selftest -o /tmp/life-selftest.log -- ~/Applications/Life.app/Contents/MacOS/Life selftest`, then once the log shows `delete_note_folder`, `launchctl remove local.life.selftest` (launchd restarts a submitted job when it exits). Notes steps leave nothing behind except two notes in Recently Deleted; Mail creates one test draft. Prefix the program with `/usr/bin/env LIFE_DISABLE_MAIL=1` to skip Mail |
 | Test tools via stdio (in Terminal) | `open smoke_test.command` |
 
 ## Icon
