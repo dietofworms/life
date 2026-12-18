@@ -17,7 +17,7 @@ class AutomationError(RuntimeError):
     pass
 
 
-def run(script: str, **args) -> object:
+def run(script: str, *, _timeout: int = TIMEOUT, **args) -> object:
     wrapped = f"""
 function run(argv) {{
   const args = JSON.parse(argv[0]);
@@ -27,7 +27,7 @@ function run(argv) {{
     try:
         p = subprocess.run(
             ["/usr/bin/osascript", "-l", "JavaScript", "-e", wrapped, json.dumps(args)],
-            capture_output=True, text=True, timeout=TIMEOUT,
+            capture_output=True, text=True, timeout=_timeout,
         )
     except subprocess.TimeoutExpired as exc:
         raise AutomationError("Timed out talking to the app (is a dialog open on the Mac?)") from exc
