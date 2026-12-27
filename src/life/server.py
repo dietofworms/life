@@ -4,12 +4,13 @@ Modes:
   life                       stdio (local clients that hold their own Calendar/Reminders grant)
   life http                  Streamable HTTP on 127.0.0.1, OAuth required (for the tunnel)
   life authorize             trigger the macOS permission prompts
-  life selftest              read-only checks plus one test note and one test draft (run via Life.app)
+  life selftest              read-only checks plus test notes, one test draft and one test reminder (run via Life.app)
 
 HTTP settings come from flags or environment variables:
   LIFE_PUBLIC_URL   public https origin the tunnel serves, e.g. https://mac.example.ts.net
   LIFE_PORT         local port (default 8765)
   LIFE_DISABLE_MAIL=1 / LIFE_DISABLE_NOTES=1   leave those tools out entirely
+  LIFE_DISABLE_REMINDERS=1                     skip the Reminders part of selftest
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ DELETE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHin
 
 
 # Tools that change or send something. A read-only connection doesn't see them and can't call them.
-WRITE_TOOLS = {"add_event", "delete_event", "add_reminder", "create_note", "append_to_note",
+WRITE_TOOLS = {"add_event", "delete_event", "add_reminder", "complete_reminder", "update_reminder", "create_note", "append_to_note",
                "create_note_folder", "move_note", "move_notes", "delete_note", "delete_notes",
                "delete_note_folder", "create_email_draft",
                "prepare_email_send", "send_email"}
@@ -174,6 +175,44 @@ def register_tools(mcp: FastMCP) -> None:
         due_dt = parse_dt(due) if due else None
         all_day = bool(due) and len(due) == 10
         return store().add_reminder(title, due_dt, all_day, notes, priority, list_name)
+
+    @mcp.tool(annotations=WRITE)
+    def complete_reminder(reminder_id: str, completed: bool = True) -> dict:
+        """Mark an Apple Reminder as done, or as not done again. A repeating reminder moves on
+        to its next due date (Reminders keeps a completed copy of this one).
+
+        Args:
+            reminder_id: The reminder's id, as list_reminders returns it.
+            completed: True (default) marks it done; false marks it not done again.
+        """
+        _require_write()
+        return store().complete_reminder(reminder_id, completed)
+
+    @mcp.tool(annotations=WRITE)
+    def update_reminder(
+        reminder_id: str,
+        title: str | None = None,
+        due: str | None = None,
+        clear_due: bool = False,
+        notes: str | None = None,
+        priority: int | None = None,
+        list_name: str | None = None,
+    ) -> dict:
+        """Change an Apple Reminder. Only the fields you pass change; the rest stay as they are.
+
+        Args:
+            reminder_id: The reminder's id, as list_reminders returns it.
+            title: New title.
+            due: New ISO 8601 due date/time. A bare date (YYYY-MM-DD) makes it all-day.
+            clear_due: True removes the due date (not allowed on a repeating reminder).
+            notes: New notes, replacing the old ones. An empty string clears them.
+            priority: 0 = none, 1 = high, 5 = medium, 9 = low.
+            list_name: Move it to this Reminders list.
+        """
+        _require_write()
+        due_dt = parse_dt(due) if due else None
+        all_day = bool(due) and len(due) == 10
+        return store().update_reminder(reminder_id, title, due_dt, all_day, clear_due, notes, priority, list_name)
 
 
 def _on(name: str) -> bool:
@@ -517,6 +556,8 @@ def selftest() -> None:
             return None
 
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    if _on("REMINDERS"):
+        step("reminders: complete/update on a test reminder", lambda: _selftest_reminders(stamp))
     if _on("NOTES"):
         step("list_note_folders", notes.list_folders)
         step("search_notes(recent)", lambda: notes.search(None, None, 3))
@@ -550,6 +591,105 @@ def selftest() -> None:
             if r:
                 print("     body chars:", len(r["untrusted_content"]))
         step("create_email_draft", lambda: mail.create_draft([], "Life test draft", f"Created by Life selftest at {stamp}. Safe to delete."))
+
+
+def _selftest_reminders(stamp: str) -> list:
+    """Create one weekly test reminder, update and complete it, check it rolls on, then delete
+    it and its completed copy. Touches nothing else. Prints titles of test items only."""
+    import EventKit as EK
+    from .eventkit_store import _to_components
+
+    st = Store()
+    st.ensure_access(EK.EKEntityTypeReminder)
+    title = f"Life selftest {stamp}"
+    ek = st.ek
+    r = EK.EKReminder.reminderWithEventStore_(ek)
+    r.setTitle_(title)
+    r.setCalendar_(ek.defaultCalendarForNewReminders())
+    due = (datetime.now() + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    r.setDueDateComponents_(_to_components(due, False))
+    r.addRecurrenceRule_(EK.EKRecurrenceRule.alloc().initRecurrenceWithFrequency_interval_end_(
+        EK.EKRecurrenceFrequencyWeekly, 1, None))
+    ok, err = ek.saveReminder_commit_error_(r, True, None)
+    if not ok:
+        raise RuntimeError(f"couldn't create test reminder: {err}")
+    rid = r.calendarItemIdentifier()
+    home = r.calendar()
+    out = []
+
+    def note(label, cond):
+        out.append(cond)
+        print(f"     {'ok  ' if cond else 'BAD '} {label}", flush=True)
+
+    def matching():
+        done = __import__("threading").Event(); box = {}
+        def h(items): box["i"] = list(items or []); done.set()
+        ek.fetchRemindersMatchingPredicate_completion_(ek.predicateForRemindersInCalendars_(None), h)
+        done.wait(60)
+        return [x for x in box["i"] if (x.title() or "").startswith(title)]
+
+    try:
+        u = st.update_reminder(rid, title=title + " (edited)", notes="selftest notes", priority=1)
+        note("update title/notes/priority", u["title"] == title + " (edited)" and u["notes"] == "selftest notes" and u["priority"] == 1)
+        new_due = due + timedelta(days=1)
+        u = st.update_reminder(rid, due=new_due)
+        note(f"update due -> {u['due']}", u["due"] and u["due"].startswith(new_due.strftime("%Y-%m-%dT%H:%M")))
+        note("update left title alone", u["title"] == title + " (edited)" and u["repeats"])
+        try:
+            st.update_reminder(rid, clear_due=True); note("clear_due refused on repeating reminder", False)
+        except ValueError:
+            note("clear_due refused on repeating reminder", True)
+        others = [c for c in ek.calendarsForEntityType_(EK.EKEntityTypeReminder)
+                  if c.allowsContentModifications() and c.calendarIdentifier() != home.calendarIdentifier()]
+        refused = 0
+        for oc in others:  # Reminders refuses moves into some lists (e.g. shared ones): try until one works
+            try:
+                u = st.update_reminder(rid, list_name=oc.title())
+            except ValueError:
+                refused += 1
+                continue
+            moved = u["list"] == oc.title()
+            u = st.update_reminder(rid, list_name=home.title())
+            note(f"move to another list and back ({refused} list(s) refused the move first)", moved and u["list"] == home.title())
+            break
+        else:
+            print(f"     skip move: all {len(others)} other list(s) refused it", flush=True)
+        c = st.complete_reminder(rid)
+        print(f"     after complete: due={c['due']} completed={c['completed']}", flush=True)
+        fresh = Store(); fresh.ensure_access(EK.EKEntityTypeReminder)
+        again = fresh.ek.calendarItemWithIdentifier_(rid)
+        from .eventkit_store import _reminder_info
+        info = _reminder_info(again)
+        week = (new_due + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M")
+        note(f"repeating reminder rolled to {info['due']} (expect {week}), still open",
+             not info["completed"] and info["due"] and info["due"].startswith(week))
+        copies = [x for x in matching() if x.isCompleted() and x.calendarItemIdentifier() != rid]
+        note(f"completed copy kept ({len(copies)})", len(copies) == 1)
+        if copies:
+            back = st.complete_reminder(copies[0].calendarItemIdentifier(), completed=False)
+            note("completed copy marked not done again", back["completed"] is False)
+        # A plain (non-repeating) completion round trip on the same test reminder.
+        st.ek = fresh.ek
+        r2 = fresh.ek.calendarItemWithIdentifier_(rid)
+        r2.setRecurrenceRules_(None)
+        fresh.ek.saveReminder_commit_error_(r2, True, None)
+        d = st.complete_reminder(rid)
+        note("non-repeating reminder marked done", d["completed"] and not d["repeats"])
+        d = st.complete_reminder(rid, completed=False)
+        note("and not done again", not d["completed"])
+        d = st.update_reminder(rid, clear_due=True)
+        note("clear_due on non-repeating reminder", d["due"] is None)
+    finally:
+        cleanup = Store(); cleanup.ensure_access(EK.EKEntityTypeReminder)
+        ek = cleanup.ek
+        left = matching()
+        for x in left:
+            ek.removeReminder_commit_error_(x, False, None)
+        ek.commit_(None)
+        print(f"     removed {len(left)} test reminder(s); left now: {len(matching())}", flush=True)
+    if not all(out):
+        raise AssertionError("some reminder checks failed")
+    return out
 
 
 def main() -> None:

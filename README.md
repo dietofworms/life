@@ -15,6 +15,8 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 | `delete_event` | Deletes an event by its `list_events` id. For a repeating event, pass the occurrence's `start`: only that occurrence goes unless `future_occurrences` is true. Marked destructive, so clients ask first |
 | `list_reminders` | Lists incomplete reminders (optionally including completed ones), optionally from one list |
 | `add_reminder` | Creates a reminder (title, due date, notes, priority, list) |
+| `complete_reminder` | Marks a reminder done by its `list_reminders` id, or not done again with `completed: false`. A repeating reminder moves on to its next due date and Reminders keeps a completed copy |
+| `update_reminder` | Changes a reminder's title, due date, notes, priority or list by id. Only the fields passed change; `clear_due: true` removes the due date (not allowed on a repeating reminder), an empty `notes` clears them. Reminders refuses moves into some lists, such as shared ones: Life then changes nothing and says so |
 | `list_note_folders`, `search_notes`, `read_note` | Browses and searches Notes (title and text); locked notes stay unreadable |
 | `create_note_folder`, `move_note` | Creates a folder (in the default account unless `account` is given) and moves a note into a folder |
 | `move_notes`, `delete_notes` | Bulk versions: up to 100 notes per call, each reported as done or failed (locked notes can't be moved or deleted by script) |
@@ -34,7 +36,7 @@ It runs as a background service on this Mac and can be reached from anywhere thr
 
 A refusal tells Claude to use `prepare_email_send` instead, so a new recipient always gets the passphrase review page. Addresses you approve there count as known straight away. Every attempt is logged, without the body, to `sends.log` in the state folder.
 
-**Read-only connections:** the sign-in page lets you approve a client as **Read only**. That connection doesn't see `add_event`, `delete_event`, `add_reminder`, `create_note`, `append_to_note`, `create_note_folder`, `move_note`, `move_notes`, `delete_note`, `delete_notes`, `delete_note_folder`, `create_email_draft`, `prepare_email_send` or `send_email`, and is refused if it calls them anyway. A refresh can never widen it. Use it for anything that reads mail on a schedule, so a prompt injected through an email has nothing to act with. Clients approved before this existed keep full access until they sign in again.
+**Read-only connections:** the sign-in page lets you approve a client as **Read only**. That connection doesn't see `add_event`, `delete_event`, `add_reminder`, `complete_reminder`, `update_reminder`, `create_note`, `append_to_note`, `create_note_folder`, `move_note`, `move_notes`, `delete_note`, `delete_notes`, `delete_note_folder`, `create_email_draft`, `prepare_email_send` or `send_email`, and is refused if it calls them anyway. A refresh can never widen it. Use it for anything that reads mail on a schedule, so a prompt injected through an email has nothing to act with. Clients approved before this existed keep full access until they sign in again.
 
 ## How it fits together
 
@@ -88,7 +90,8 @@ Rebuilding the app changes its code signature, so macOS may ask for permission a
 | Test read-only connections | `uv run python tests/test_read_only.py` |
 | Direct-send log | `tail ~/Library/Application\ Support/life/sends.log` |
 | Test registration limits | `uv run python tests/test_limits.py` |
-| Test Notes/Mail as Life | `launchctl submit -l local.life.selftest -o /tmp/life-selftest.log -- ~/Applications/Life.app/Contents/MacOS/Life selftest`, then once the log shows `delete_note_folder`, `launchctl remove local.life.selftest` (launchd restarts a submitted job when it exits). Notes steps leave nothing behind except two notes in Recently Deleted; Mail creates one test draft. Prefix the program with `/usr/bin/env LIFE_DISABLE_MAIL=1` to skip Mail |
+| Test reminder tools (EventKit faked) | `uv run python tests/test_reminders_manage.py` |
+| Test Reminders/Notes/Mail as Life | `launchctl submit -l local.life.selftest -o /tmp/life-selftest.log -- ~/Applications/Life.app/Contents/MacOS/Life selftest`, then once the log shows its last step (`delete_note_folder`, or `create_email_draft` with Mail on), `launchctl remove local.life.selftest` (launchd restarts a submitted job when it exits). Notes steps leave nothing behind except two notes in Recently Deleted; Mail creates one test draft. The Reminders step creates one weekly test reminder, edits, moves and completes it (checking it rolls to next week), then deletes it and its completed copy. Prefix the program with `/usr/bin/env LIFE_DISABLE_MAIL=1` to skip Mail (likewise `LIFE_DISABLE_NOTES=1`, `LIFE_DISABLE_REMINDERS=1`) |
 | Test tools via stdio (in Terminal) | `open smoke_test.command` |
 
 ## Icon
