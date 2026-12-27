@@ -259,18 +259,7 @@ class Store:
         if not done.wait(_TIMEOUT):
             raise TimeoutError("Timed out fetching reminders")
 
-        return [
-            {
-                "id": r.calendarItemIdentifier(),
-                "title": r.title(),
-                "due": _from_components(r.dueDateComponents()),
-                "completed": bool(r.isCompleted()),
-                "priority": int(r.priority()),
-                "notes": r.notes(),
-                "list": r.calendar().title(),
-            }
-            for r in box["items"]
-        ]
+        return [_reminder_info(r) for r in box["items"]]
 
     def add_reminder(
         self,
@@ -301,6 +290,98 @@ class Store:
             "due": _from_components(r.dueDateComponents()),
             "list": r.calendar().title(),
         }
+
+    def _reminder(self, reminder_id: str):
+        """The reminder with this list_reminders id, in a list that can be changed."""
+        r = self.ek.calendarItemWithIdentifier_(reminder_id)
+        if r is None or not r.isKindOfClass_(EK.EKReminder):
+            raise ValueError(f"No reminder with id {reminder_id!r}")
+        if not r.calendar().allowsContentModifications():
+            raise PermissionError(f"Reminders list {r.calendar().title()!r} is read only")
+        return r
+
+    def _save_reminder(self, r, moving: bool = False) -> None:
+        ok, err = self.ek.saveReminder_commit_error_(r, True, None)
+        if not ok:
+            # Throw away the unsaved change, or the next save would commit it along with its own.
+            self.ek.reset()
+            if moving and err is not None and err.code() == -3002:
+                raise ValueError("Reminders won't let another app move this reminder into that list "
+                                 "(it refuses some lists, such as shared ones). Nothing was changed; "
+                                 "move it in the Reminders app instead.")
+            raise RuntimeError(f"Failed to save reminder: {err}")
+
+    def complete_reminder(self, reminder_id: str, completed: bool = True) -> dict:
+        """Mark a reminder done (or not done again). For a repeating reminder EventKit keeps a
+        completed copy and moves this one on to its next due date."""
+        self.ensure_access(EK.EKEntityTypeReminder)
+        r = self._reminder(reminder_id)
+        r.setCompleted_(completed)
+        self._save_reminder(r)
+        return _reminder_info(r)
+
+    def update_reminder(
+        self,
+        reminder_id: str,
+        title: str | None = None,
+        due: datetime | None = None,
+        due_all_day: bool = False,
+        clear_due: bool = False,
+        notes: str | None = None,
+        priority: int | None = None,
+        list_name: str | None = None,
+    ) -> dict:
+        """Change only the fields given. `clear_due` removes the due date (and its alarm)."""
+        self.ensure_access(EK.EKEntityTypeReminder)
+        if due is not None and clear_due:
+            raise ValueError("Give a new due date or clear_due, not both")
+        if title is not None and not title.strip():
+            raise ValueError("A reminder needs a title")
+        if priority is not None and not 0 <= priority <= 9:
+            raise ValueError("priority must be 0 (none) to 9: 1 = high, 5 = medium, 9 = low")
+        r = self._reminder(reminder_id)
+        if clear_due and r.hasRecurrenceRules():
+            raise ValueError("This reminder repeats, and a repeating reminder needs a due date. "
+                             "Turn off the repeat in Reminders first")
+        target = None
+        if list_name is not None:
+            target = self._find_calendar(EK.EKEntityTypeReminder, list_name)
+            if not target.allowsContentModifications():
+                raise PermissionError(f"Reminders list {target.title()!r} is read only")
+        if title is not None:
+            r.setTitle_(title)
+        if due is not None or clear_due:
+            # Drop the alarm add_reminder set at the old due time; alarms relative to it stay.
+            for alarm in list(r.alarms() or []):
+                if alarm.absoluteDate() is not None:
+                    r.removeAlarm_(alarm)
+            if clear_due:
+                r.setDueDateComponents_(None)
+            else:
+                r.setDueDateComponents_(_to_components(due, due_all_day))
+                if not due_all_day:
+                    r.addAlarm_(EK.EKAlarm.alarmWithAbsoluteDate_(_to_nsdate(due)))
+        if notes is not None:
+            r.setNotes_(notes or None)
+        if priority is not None:
+            r.setPriority_(priority)
+        if target is not None:
+            r.setCalendar_(target)
+        self._save_reminder(r, moving=target is not None)
+        return _reminder_info(r)
+
+
+def _reminder_info(r) -> dict:
+    return {
+        "id": r.calendarItemIdentifier(),
+        "title": r.title(),
+        "due": _from_components(r.dueDateComponents()),
+        "completed": bool(r.isCompleted()),
+        "priority": int(r.priority()),
+        "notes": r.notes(),
+        "list": r.calendar().title(),
+        "repeats": bool(r.hasRecurrenceRules()),
+    }
 
 
 def authorize_cli() -> None:
